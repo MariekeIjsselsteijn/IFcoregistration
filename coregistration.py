@@ -5,14 +5,33 @@ from pathlib import Path
 import numpy as np
 from src.coreg_functions import register_dapi, export_qc_metrics, round2_transform, save_pyramidal_ometiff
 
-#variables
-input_folder = Path("/exports/path-demiranda/usr/Marieke/IFcoregistration/input")
-output_folder = Path("/exports/path-demiranda/usr/Marieke/IFcoregistration/output")
+#variables (change for project)
+input_folder = Path("/exports/path-demiranda/usr/Marieke/IFcoreg_testing/input")
+
+output_folder = Path("/exports/path-demiranda/usr/Marieke/IFcoreg_testing/output")
+
+channel_names = [
+    "DAPI_R1",
+    "AF488_R1",
+    "AF647_R1",
+    "DAPI_R2",
+    "AF488_R2",
+    "AF647_R2",
+]
+
+
 
 
 #Image loading
-img1 = CziReader(input_folder/"round1.czi")
-img2 = CziReader(input_folder/"round2.czi")
+r1_file = next(input_folder.glob("*_r1.czi"))
+
+sample_id = r1_file.stem.replace("_r1", "")
+r2_file = input_folder / f"{sample_id}_r2.czi"
+
+print(f"processing {sample_id}")
+
+img1 = CziReader(r1_file)
+img2 = CziReader(r2_file)
 
 r1 = img1.mosaic_data
 r2 = img2.mosaic_data
@@ -30,9 +49,8 @@ transform = register_dapi(
 )
 
 print("Transformation complete")
-#QC metrics
-sample_id = "test_img1"
 
+#QC metrics
 export_qc_metrics(
     sample_id=sample_id,
     dapi1_small=transform["fixed_small"],
@@ -59,28 +77,36 @@ registered_r2 = round2_transform(
 
 
 #Merging of rounds
-final_stack = np.stack([
-    r1[0, 0],
-    r1[0, 1],
-    r1[0, 2],
-    registered_r2[0],
-    registered_r2[1],
-    registered_r2[2],
-])
+r1_channels = [
+    r1[0, c]
+    for c in range(r1.shape[1])
+]
+
+r2_channels = [
+    registered_r2[c]
+    for c in range(registered_r2.shape[0])
+]
+
+final_stack = np.stack(
+    r1_channels + r2_channels
+)
+
+channel_names = [
+    f"{name}_R1"
+    for name in img1.channel_names
+]
+
+channel_names.extend(
+    [
+        f"{name}_R2"
+        for name in img2.channel_names
+    ]
+)
 
 print("Files merged")
 
 #Writing final tiff
 final_stack = final_stack.astype(np.uint16, copy=False)
-
-channel_names = [
-    "DAPI_R1",
-    "AF488_R1",
-    "AF647_R1",
-    "DAPI_R2",
-    "AF488_R2",
-    "AF647_R2",
-]
 
 save_pyramidal_ometiff(
     output_folder / f"{sample_id}_registered_pyramidal.ome.tif",
