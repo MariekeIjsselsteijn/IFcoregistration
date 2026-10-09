@@ -3,11 +3,27 @@ from aicsimageio.readers import CziReader
 import tifffile
 from pathlib import Path
 import numpy as np
+import argparse
 from src.coreg_functions import register_dapi, export_qc_metrics, round2_transform, save_pyramidal_ometiff
 
-#variables (change for project)
-input_folder = Path("/exports/path-demiranda/usr/Marieke/IFcoreg_testing/input")
-output_folder = Path("/exports/path-demiranda/usr/Marieke/IFcoreg_testing/output")
+
+#Argument definition
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--input",
+    required=True
+)
+
+parser.add_argument(
+    "--output",
+    required=True
+)
+
+args = parser.parse_args()
+
+input_folder = Path(args.input)
+output_folder = Path(args.output)
+
 
 def process_sample(
     sample_id,
