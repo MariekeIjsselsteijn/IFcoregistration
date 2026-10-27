@@ -4,8 +4,10 @@ import tifffile
 from pathlib import Path
 import numpy as np
 import argparse
-from src.coreg_functions import register_dapi, export_qc_metrics, round2_transform, save_pyramidal_ometiff
-
+from src.coreg_functions import register_dapi, export_qc_metrics, transform_and_stack, round2_transform, save_pyramidal_ometiff
+import psutil
+import os
+import time
 
 #Argument definition
 parser = argparse.ArgumentParser()
@@ -34,21 +36,42 @@ def process_sample(
     #Image loading
     print(f"processing {sample_id}")
 
+    print("Before")
+    mem = psutil.Process(os.getpid()).memory_info().rss / 1024**3
+    print(f"Memory usage: {mem:.2f} GB")
+
+    t0=time.time()
+
     img1 = CziReader(r1_file)
     img2 = CziReader(r2_file)
 
-    r1 = img1.mosaic_data
-    r2 = img2.mosaic_data
+    r1 = img1.mosaic_dask_data
+    r2 = img2.mosaic_dask_data
 
-    dapi1 = r1[0,0]
-    dapi2 = r2[0,0]
+    print(r1.shape)
+    print(img1.channel_names)
+    print(r2.shape)
+    print(img2.channel_names)
 
+    dapi1 = r1[0, 0]
+    dapi2 = r2[0, 0]
+
+    dapi1_small = dapi1[::16, ::16].compute()
+    dapi2_small = dapi2[::16, ::16].compute()
+
+    print("Loaded images")
+
+    print("Loaded images")
+    mem = psutil.Process(os.getpid()).memory_info().rss / 1024**3
+    print(f"Memory usage: {mem:.2f} GB")
+
+    print(f"Loading took {(time.time() - t0):.1f} seconds")
 
     #Transformation
     transform = register_dapi(
-        dapi1,
-        dapi2,
-        downsample_factor=8,
+        dapi1_small,
+        dapi2_small,
+        downsample_factor=1,
         rigid_refinement=True
     )
 
@@ -68,32 +91,36 @@ def process_sample(
         output_dir= output_folder / "QC"
     )
 
+
+
     print("QC metrics exported")
 
     #transformation of round2 channels
-    transform_val = transform["transform"]
+    ref_y, ref_x = dapi1.shape
 
-    registered_r2 = round2_transform(
-        round2_data=r2,
+    n_channels = (
+        r1.shape[1]
+        + r2.shape[1]
+    )
+
+    tmp_file = output_folder / f"{sample_id}_tmp_memmap.dat"
+
+    final_stack = np.memmap(
+        tmp_file,
+        dtype=np.uint16,
+        mode="w+",
+        shape=(n_channels, ref_y, ref_x),
+    )
+
+    final_stack = transform_and_stack(
+        r1=r1,
+        r2=r2,
+        transform=transform["transform"],
         reference_shape=dapi1.shape,
-        transform=transform_val
+        final_stack=final_stack,
     )
-
-
-    #Merging of rounds
-    r1_channels = [
-        r1[0, c]
-        for c in range(r1.shape[1])
-    ]
-
-    r2_channels = [
-        registered_r2[c]
-        for c in range(registered_r2.shape[0])
-    ]
-
-    final_stack = np.stack(
-        r1_channels + r2_channels
-    )
+    
+    print("Files merged")
 
     channel_names = [
         f"{name}_R1"
@@ -107,10 +134,9 @@ def process_sample(
         ]
     )
 
-    print("Files merged")
-
-    #Writing final tiff
-    final_stack = final_stack.astype(np.uint16, copy=False)
+    print("Channel names:", channel_names)
+    print("Final stack shape:", final_stack.shape)
+    print("Number of channel names:", len(channel_names))
 
     save_pyramidal_ometiff(
         output_folder / f"{sample_id}_registered_pyramidal.ome.tif",

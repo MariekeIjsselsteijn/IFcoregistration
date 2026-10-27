@@ -7,19 +7,18 @@ import pandas as pd
 from skimage.registration import phase_cross_correlation
 from skimage.transform import downscale_local_mean, resize
 import numpy as np
+import psutil
+import os
+import time
 
 
 
 def register_dapi(
-    dapi_fixed,
-    dapi_moving,
+    fixed_small,
+    moving_small,
     downsample_factor=8,
     rigid_refinement=True,
 ):
-
-    #downsampling
-    fixed_small = dapi_fixed[::downsample_factor, ::downsample_factor]
-    moving_small = dapi_moving[::downsample_factor, ::downsample_factor]
 
     h = min(fixed_small.shape[0], moving_small.shape[0])
     w = min(fixed_small.shape[1], moving_small.shape[1])
@@ -306,19 +305,20 @@ def round2_transform(
 
     ref_y, ref_x = reference_shape
 
-    # create a reference image defining output space
     fixed_reference = sitk.Image(
         int(ref_x),
         int(ref_y),
         sitk.sitkFloat32
     )
 
-    registered_channels = []
-
     for c in range(round2_data.shape[1]):
 
+        print(f"Loading R2 channel {c+1}/{round2_data.shape[1]}")
+
         moving_channel = sitk.GetImageFromArray(
-            round2_data[0, c].astype(np.float32)
+            round2_data[0, c]
+            .compute()
+            .astype(np.float32)
         )
 
         registered = sitk.Resample(
@@ -329,16 +329,51 @@ def round2_transform(
             0.0
         )
 
-        registered_channels.append(
-            sitk.GetArrayFromImage(registered)
+        yield sitk.GetArrayFromImage(
+            registered
+        ).astype(np.uint16)
+
+
+def transform_and_stack(
+    r1,
+    r2,
+    transform,
+    reference_shape,
+    final_stack,
+):
+
+    # R1 channels
+    for c in range(r1.shape[1]):
+
+        final_stack[c] = (
+            r1[0, c]
+            .compute()
+            .astype(np.uint16, copy=False)
         )
+        print(f"Stacked R1 channel {c+1}/{r1.shape[1]}")
+        mem = psutil.Process(os.getpid()).memory_info().rss / 1024**3
+        print(f"RAM: {mem:.2f} GB")
 
-    registered_round2 = np.stack(
-        registered_channels,
-        axis=0
-    )
+    # R2 channels
+    offset = r1.shape[1]
 
-    return registered_round2
+    for c, registered_channel in enumerate(
+        round2_transform(
+            round2_data=r2,
+            reference_shape=reference_shape,
+            transform=transform,
+        )
+    ):
+
+        final_stack[offset + c] = registered_channel
+
+        print(f"Stacked R2 channel {c+1}/{r2.shape[1]}")
+        mem = psutil.Process(os.getpid()).memory_info().rss / 1024**3
+        print(f"RAM: {mem:.2f} GB")
+
+    final_stack.flush()
+
+    return final_stack
 
 
 def save_pyramidal_ometiff(
@@ -366,12 +401,15 @@ def save_pyramidal_ometiff(
 
     print(f"Writing {n_levels} pyramid levels")
 
+    mem = psutil.Process(os.getpid()).memory_info().rss / 1024**3
+    print(f"RAM before writing: {mem:.2f} GB")
+
     with tifffile.TiffWriter(
         output_file,
         bigtiff=True
     ) as tif:
 
-        # full resolution level
+        # Full resolution level
         tif.write(
             current,
             subifds=n_levels - 1,
@@ -390,6 +428,9 @@ def save_pyramidal_ometiff(
 
         while min(current.shape[-2:]) > 1024:
 
+            mem = psutil.Process(os.getpid()).memory_info().rss / 1024**3
+            print(f"Before level {level}: {mem:.2f} GB")
+
             current = downscale_local_mean(
                 current,
                 (1, 2, 2)
@@ -399,6 +440,9 @@ def save_pyramidal_ometiff(
                 np.uint16,
                 copy=False
             )
+
+            mem = psutil.Process(os.getpid()).memory_info().rss / 1024**3
+            print(f"After level {level}: {mem:.2f} GB")
 
             print(
                 f"Writing level {level}: "
@@ -414,4 +458,3 @@ def save_pyramidal_ometiff(
             )
 
             level += 1
-
