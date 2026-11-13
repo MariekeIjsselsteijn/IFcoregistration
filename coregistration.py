@@ -1,10 +1,11 @@
 #dependencies
 from aicsimageio.readers import CziReader
+from aicsimageio import AICSImage
 import tifffile
 from pathlib import Path
 import numpy as np
 import argparse
-from src.coreg_functions import register_dapi, export_qc_metrics, transform_and_stack, round2_transform, save_pyramidal_ometiff
+from src.coreg_functions import register_dapi, export_qc_metrics, transform_and_stack, round2_transform, save_pyramidal_ometiff, load_image
 import psutil
 import os
 import time
@@ -42,19 +43,17 @@ def process_sample(
 
     t0=time.time()
 
-    img1 = CziReader(r1_file)
-    img2 = CziReader(r2_file)
-
-    r1 = img1.mosaic_dask_data
-    r2 = img2.mosaic_dask_data
+    r1, channel_names1 = load_image(r1_file)
+    r2, channel_names2 = load_image(r2_file)
 
     print(r1.shape)
-    print(img1.channel_names)
-    print(r2.shape)
-    print(img2.channel_names)
+    print(channel_names1)
 
-    dapi1 = r1[0, 0]
-    dapi2 = r2[0, 0]
+    print(r2.shape)
+    print(channel_names2)
+
+    dapi1 = r1[0]
+    dapi2 = r2[0]
 
     dapi1_small = dapi1[::16, ::16].compute()
     dapi2_small = dapi2[::16, ::16].compute()
@@ -71,7 +70,7 @@ def process_sample(
     transform = register_dapi(
         dapi1_small,
         dapi2_small,
-        downsample_factor=1,
+        downsample_factor=16,
         rigid_refinement=True
     )
 
@@ -99,8 +98,8 @@ def process_sample(
     ref_y, ref_x = dapi1.shape
 
     n_channels = (
-        r1.shape[1]
-        + r2.shape[1]
+        r1.shape[0]
+        + r2.shape[0]
     )
 
     tmp_file = output_folder / f"{sample_id}_tmp_memmap.dat"
@@ -124,13 +123,13 @@ def process_sample(
 
     channel_names = [
         f"{name}_R1"
-        for name in img1.channel_names
+        for name in channel_names1
     ]
 
     channel_names.extend(
         [
             f"{name}_R2"
-            for name in img2.channel_names
+            for name in channel_names2
         ]
     )
 
@@ -146,11 +145,50 @@ def process_sample(
 
 
 
-for r1_file in input_folder.glob("*_r1.czi"):
+r1_files = []
 
-    sample_id = r1_file.stem.replace("_r1", "")
+r1_files.extend(
+    input_folder.glob("*_r1.czi")
+)
 
-    r2_file = input_folder / f"{sample_id}_r2.czi"
+r1_files.extend(
+    input_folder.glob("*_r1.ome.tif")
+)
+
+r1_files.extend(
+    input_folder.glob("*_r1.ome.tiff")
+)
+
+print(f"Found {len(r1_files)} R1 file(s) in {input_folder}")
+
+for r1_file in r1_files:
+
+    if r1_file.suffix.lower() == ".czi":
+
+        sample_id = r1_file.stem.replace("_r1", "")
+        r2_file = input_folder / f"{sample_id}_r2.czi"
+
+    elif r1_file.name.endswith(".ome.tif"):
+
+        sample_id = r1_file.name.replace(
+            "_r1.ome.tif",
+            ""
+        )
+
+        r2_file = input_folder / (
+            f"{sample_id}_r2.ome.tif"
+        )
+
+    elif r1_file.name.endswith(".ome.tiff"):
+
+        sample_id = r1_file.name.replace(
+            "_r1.ome.tiff",
+            ""
+        )
+
+        r2_file = input_folder / (
+            f"{sample_id}_r2.ome.tiff"
+        )
 
     process_sample(
         sample_id,

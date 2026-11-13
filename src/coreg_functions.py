@@ -1,4 +1,5 @@
 from aicsimageio.readers import CziReader
+from aicsimageio import AICSImage
 import SimpleITK as sitk
 import tifffile
 from pathlib import Path
@@ -11,7 +12,31 @@ import psutil
 import os
 import time
 
+def load_image(image_file):
+    suffixes = [s.lower() for s in image_file.suffixes]
 
+    # CZI
+    if image_file.suffix.lower() == ".czi":
+        img = CziReader(image_file)
+        data = img.mosaic_dask_data
+
+        # convert to CYX if needed
+        if len(data.shape) == 4:
+            # MCYX -> CYX
+            data = data[0]
+
+        channel_names = list(img.channel_names)
+        return data, channel_names
+
+    # OME-TIFF
+    elif suffixes[-2:] == [".ome", ".tif"] or suffixes[-2:] == [".ome", ".tiff"]:
+        img = AICSImage(image_file)
+        data = img.get_image_dask_data("CYX")
+        channel_names = list(img.channel_names)
+        return data, channel_names
+
+    else:
+        raise ValueError(f"Unsupported image type: {image_file}")
 
 def register_dapi(
     fixed_small,
@@ -296,7 +321,6 @@ def export_qc_metrics(
             index=False
         )
 
-
 def round2_transform(
     round2_data,
     reference_shape,
@@ -311,12 +335,12 @@ def round2_transform(
         sitk.sitkFloat32
     )
 
-    for c in range(round2_data.shape[1]):
+    for c in range(round2_data.shape[0]):
 
-        print(f"Loading R2 channel {c+1}/{round2_data.shape[1]}")
+        print(f"Loading R2 channel {c+1}/{round2_data.shape[0]}")
 
         moving_channel = sitk.GetImageFromArray(
-            round2_data[0, c]
+            round2_data[c]
             .compute()
             .astype(np.float32)
         )
@@ -343,19 +367,20 @@ def transform_and_stack(
 ):
 
     # R1 channels
-    for c in range(r1.shape[1]):
+    for c in range(r1.shape[0]):
 
         final_stack[c] = (
-            r1[0, c]
+            r1[c]
             .compute()
             .astype(np.uint16, copy=False)
         )
-        print(f"Stacked R1 channel {c+1}/{r1.shape[1]}")
+
+        print(f"Stacked R1 channel {c+1}/{r1.shape[0]}")
         mem = psutil.Process(os.getpid()).memory_info().rss / 1024**3
         print(f"RAM: {mem:.2f} GB")
 
     # R2 channels
-    offset = r1.shape[1]
+    offset = r1.shape[0]
 
     for c, registered_channel in enumerate(
         round2_transform(
@@ -367,14 +392,13 @@ def transform_and_stack(
 
         final_stack[offset + c] = registered_channel
 
-        print(f"Stacked R2 channel {c+1}/{r2.shape[1]}")
+        print(f"Stacked R2 channel {c+1}/{r2.shape[0]}")
         mem = psutil.Process(os.getpid()).memory_info().rss / 1024**3
         print(f"RAM: {mem:.2f} GB")
 
     final_stack.flush()
 
     return final_stack
-
 
 def save_pyramidal_ometiff(
     output_file,
