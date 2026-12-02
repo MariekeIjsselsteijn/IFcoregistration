@@ -4,7 +4,14 @@ import numpy as np
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-input_file = "/exports/path-demiranda/usr/Marieke/IFcoreg_testing/CycFC_STAR/input/tumor2_day2.czi"
+# Variables
+input_file = "/path/to/czi/file/sample2_day2.czi"
+# Define crops as (y1, y2, x1, x2)
+crops = [   
+    (26000, 31000, 0, 5000),
+    (19000, 24000, 10000, 15000),
+    (22000, 27000, 29000, 34000)
+]
 
 # Read image and metadata
 with CziFile(input_file) as czi:
@@ -21,13 +28,6 @@ for channel in root.findall(".//Channel"):
         channel_names.append(name)
 
 print("Channels:", channel_names)
-
-# Define crops as (y1, y2, x1, x2)
-crops = [
-    (26000, 31000, 0, 5000),
-    (19000, 24000, 10000, 15000),
-    (22000, 27000, 29000, 34000)
-]
 
 base_name = Path(input_file).stem
 
