@@ -48,7 +48,7 @@ Function: Script to export ROIs from large full-slide .czi scans
 Usage: change the following variables to location of .czi file and coordinates of ROIs (rows 8:15)
 ```
 # Variables
-input_file = "/exports/path-demiranda/usr/Marieke/IFcoreg_testing/CycFC_STAR/input/tumor2_day2.czi"
+input_file = "input_file = "/path/to/czi/file/sample2_day2.czi".czi"
 # Define crops as (y1, y2, x1, x2)
 crops = [   
     (26000, 31000, 0, 5000),
